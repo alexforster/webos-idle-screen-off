@@ -1,0 +1,76 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Screen Saver</title>
+<style>
+@keyframes errorIntermittentDisplay {
+  0% { opacity:1; transform: translateY(0%); }
+  19.5% { opacity:1; transform: translateY(0%); }
+  20% { opacity:0; transform: translateY(100%); }
+  99.5% { opacity:0; transform: translateY(100%); }
+  100% { opacity:1; transform: translateY(0%); }
+}
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+#error { display: none; position: fixed; left: 0; right: 0; bottom: 0; padding: 20px; color: #888; font-family: "LG Smart", "Helvetica Neue", Arial, sans-serif; font-size: 20px; background: #111; animation: errorIntermittentDisplay 100s infinite; }
+</style>
+</head>
+<body>
+<div id="error"></div>
+<script>
+(function () {
+    var bridges = [];
+
+    function luna(uri, params) {
+        return new Promise(function (resolve) {
+            if (typeof PalmServiceBridge === "undefined") {
+                resolve({ returnValue: false, error: "PalmServiceBridge object is undefined." });
+                return;
+            }
+            var bridge = new PalmServiceBridge();
+            bridges.push(bridge);
+            bridge.onservicecallback = function (msg) {
+                var i = bridges.indexOf(bridge);
+                if (i >= 0) bridges.splice(i, 1);
+                try { resolve(JSON.parse(msg)); } catch (e) { resolve(null); }
+            };
+            try {
+                bridge.call(uri, JSON.stringify(params || {}));
+            } catch (e) {
+                var i = bridges.indexOf(bridge);
+                if (i >= 0) bridges.splice(i, 1);
+                resolve({ returnValue: false, error: String(e) });
+            }
+        });
+    }
+
+    function showError(r) {
+        var el = document.getElementById("error");
+        var detail = r && (r.errorText || r.error);
+        el.innerHTML = "<strong>Power off unavailable" + (detail ? ":</strong> " + detail : ".</strong>") + "<br/><small>Check Homebrew status and try reinstalling the <i>Idle Screen Off</i> app.</small>";
+        el.style.display = "block";
+    }
+
+    function powerOff() {
+        var params = { reason: "remoteKey" };
+        luna("luna://com.webos.service.tvpower/power2/powerOff", params).then(function (r) {
+            if (r && r.returnValue === true) return r;
+            return luna("luna://com.webos.service.tvpower/power/powerOff", params);
+        }).then(function (r) {
+            if (!r || r.returnValue !== true) showError(r);
+        }).catch(function (e) {
+            showError({ errorText: String(e) });
+        });
+    }
+
+    if (document.readyState === "complete") {
+        setTimeout(powerOff, 300);
+    } else {
+        window.addEventListener("load", function () {
+            setTimeout(powerOff, 300);
+        });
+    }
+})();
+</script>
+</body>
+</html>

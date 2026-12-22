@@ -1,0 +1,16 @@
+{
+    "id": "com.webos.app.screensaver",
+    "version": "1.0.0",
+    "vendor": "alexforster",
+    "type": "web",
+    "main": "index.html",
+    "title": "Screen Saver",
+    "icon": "",
+    "visible": false,
+    "supportRollingScreenMode": true,
+    "defaultWindowType": "screenSaver",
+    "noSplashOnLaunch": true,
+    "requiredPermissions": [
+        "all"
+    ]
+}
