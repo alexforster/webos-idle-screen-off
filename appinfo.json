@@ -1,0 +1,13 @@
+{
+    "id": "com.github.alexforster.idlescreenoff",
+    "version": "1.0.0",
+    "vendor": "alexforster",
+    "type": "web",
+    "main": "index.html",
+    "title": "Idle Screen Off",
+    "icon": "assets/icon80.png",
+    "largeIcon": "assets/icon130.png",
+    "splashBackground": "assets/splash.png",
+    "iconColor": "#111827",
+    "appDescription": "Turns the panel off when the TV's idle screensaver starts."
+}

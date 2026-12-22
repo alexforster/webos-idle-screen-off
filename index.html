@@ -1,0 +1,213 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Idle Screen Off</title>
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+    background: radial-gradient(ellipse at 82% 0%, #253040 0%, #141b24 38%, #10151c 80%);
+    color: #f5f7fa;
+    font-family: "LG Smart", "Helvetica Neue", Arial, sans-serif;
+}
+#wrap { max-width: 1600px; margin: 0 auto; padding: 9vh 6vw 6vh; }
+.eyebrow { margin: 0 0 20px; color: #9baaba; font-size: 18px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; }
+h1 { margin: 0; font-size: 68px; font-weight: 600; letter-spacing: -0.035em; line-height: 1.1; }
+.description { max-width: 1000px; margin: 22px 0 0; color: #b3bfcd; font-size: 27px; line-height: 1.5; }
+.settings { margin: 56px 0 0; padding: 0; border: 0; }
+.settings legend { margin-bottom: 20px; color: #b3bfcd; font-size: 23px; font-weight: 600; }
+.controls { display: flex; gap: 18px; }
+.choice { position: relative; cursor: pointer; }
+.choice input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.choice span { display: flex; align-items: center; min-height: 82px; padding: 20px 25px; border: 2px solid #465363; border-radius: 18px; background: #293541; color: #f5f7fa; font-size: 25px; font-weight: 600; white-space: nowrap; }
+.choice span::before { content: ""; width: 22px; height: 22px; margin-right: 14px; border: 2px solid #9baaba; border-radius: 50%; }
+.choice:hover span { background: #394959; }
+.choice input:checked + span { border-color: #9edaff; background: #304c61; }
+.choice input:checked + span::before { border-color: #9edaff; background: #9edaff; box-shadow: inset 0 0 0 5px #304c61; }
+.choice input:focus + span { outline: 4px solid #9edaff; outline-offset: 4px; border-color: #f8fbff; background: #f8fbff; color: #17212c; }
+.choice input:checked:focus + span::before { border-color: #17212c; background: #17212c; box-shadow: inset 0 0 0 5px #f8fbff; }
+.choice input:disabled + span { opacity: 0.6; }
+.status { max-width: 100%; margin-top: 68px; padding: 28px 32px; border: 1px solid #344150; border-radius: 18px; background: #19232e; }
+.status h2 { margin: 0 0 10px; color: #aab8c7; font-size: 18px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+.status p { margin: 0; font-size: 25px; line-height: 1.5; }
+.status p + p { margin-top: 4px; color: #b3bfcd; font-size: 20px; }
+@media (max-width: 900px) {
+    #wrap { padding: 7vh 5vw; }
+    h1 { font-size: 48px; }
+    .description { font-size: 21px; }
+    .settings { margin-top: 36px; }
+    .controls { gap: 10px; }
+    .choice span { min-height: 64px; padding: 14px 16px; border-radius: 14px; font-size: 19px; }
+    .choice span::before { width: 17px; height: 17px; margin-right: 8px; }
+    .status { margin-top: 48px; }
+}
+</style>
+</head>
+<body>
+<main id="wrap">
+<p class="eyebrow">webOS TV &middot; Idle control</p>
+<h1>Idle Screen Off</h1>
+<p class="description">Turn your TV off automatically after it has been idle, instead of starting the screensaver.</p>
+<fieldset class="settings">
+<legend>Turn off after</legend>
+<div class="controls">
+<label class="choice"><input type="radio" name="idle" value="off" disabled><span>Off</span></label>
+<label class="choice"><input type="radio" name="idle" value="3" disabled><span>3 minutes</span></label>
+<label class="choice"><input type="radio" name="idle" value="10" disabled><span>10 minutes</span></label>
+<label class="choice"><input type="radio" name="idle" value="20" disabled><span>20 minutes</span></label>
+<label class="choice"><input type="radio" name="idle" value="30" disabled><span>30 minutes</span></label>
+</div>
+</fieldset>
+<section class="status" aria-live="polite" aria-atomic="true">
+<h2>Current status</h2>
+<p id="status-text">Checking status...</p>
+<p id="status-detail">Reading the TV’s current configuration.</p>
+</section>
+</main>
+<script>
+(function () {
+    var APP_PATH = "/media/developer/apps/usr/palm/applications/com.github.alexforster.idlescreenoff/assets";
+    var bridges = [];
+    var statusText = document.getElementById("status-text");
+    var statusDetail = document.getElementById("status-detail");
+    var choices = Array.prototype.slice.call(document.querySelectorAll('input[name="idle"]'));
+    var busy = false;
+
+    choices.forEach(function (choice) {
+        choice.parentNode.addEventListener("mouseover", function () {
+            if (!choice.disabled) choice.focus();
+        });
+        choice.addEventListener("change", function () {
+            if (!busy && choice.checked) update(choice.value);
+        });
+    });
+
+    document.addEventListener("keydown", function (event) {
+        var index = choices.indexOf(document.activeElement);
+        if (busy || index < 0) return;
+        if (event.keyCode === 13) {
+            event.preventDefault();
+            choices[index].click();
+            return;
+        }
+        if (event.keyCode < 37 || event.keyCode > 40) return;
+        if ((event.keyCode === 37 || event.keyCode === 38) && index > 0) index--;
+        if ((event.keyCode === 39 || event.keyCode === 40) && index < choices.length - 1) index++;
+        event.preventDefault();
+        choices[index].focus();
+    });
+
+    function luna(uri, params) {
+        return new Promise(function (resolve) {
+            if (typeof PalmServiceBridge === "undefined") {
+                resolve({ returnValue: false });
+                return;
+            }
+            var bridge = new PalmServiceBridge();
+            bridges.push(bridge);
+            bridge.onservicecallback = function (msg) {
+                var i = bridges.indexOf(bridge);
+                if (i >= 0) bridges.splice(i, 1);
+                try { resolve(JSON.parse(msg)); } catch (e) { resolve(null); }
+            };
+            try {
+                bridge.call(uri, JSON.stringify(params || {}));
+            } catch (e) {
+                var i = bridges.indexOf(bridge);
+                if (i >= 0) bridges.splice(i, 1);
+                resolve({ returnValue: false });
+            }
+        });
+    }
+
+    function command(args) {
+        return luna("luna://org.webosbrew.hbchannel.service/exec", { command: APP_PATH + "/apply.sh " + args });
+    }
+
+    function setBusy(value) {
+        busy = value;
+        choices.forEach(function (choice) { choice.disabled = value; });
+    }
+
+    function field(output, name) {
+        var match = new RegExp("^" + name + ":\\s*(.*)$", "m").exec(output || "");
+        return match ? match[1].trim() : "";
+    }
+
+    function renderStatus(output) {
+        var mount = field(output, "mount");
+        var sam = field(output, "sam_type");
+        var hook = field(output, "hook");
+        var enabled = field(output, "screenSaverEnabled");
+        var timer = field(output, "screenSaverTimer");
+        var appPath = "/com.github.alexforster.idlescreenoff/assets/";
+        var value = null;
+
+        if (mount.indexOf(appPath + "screensaver") !== -1 && sam === "web" &&
+            hook.indexOf(appPath + "init-hook.sh") !== -1 && enabled === "on") {
+            statusText.textContent = "Idle power-off is on.";
+            if (/^(3|10|20|30)$/.test(timer)) {
+                value = timer;
+                statusDetail.textContent = "The TV will turn off after " + timer + " minutes of inactivity.";
+            } else {
+                statusDetail.textContent = "The idle timer could not be confirmed.";
+            }
+        } else if (mount === "stock" && sam === "flutter" && hook === "none" && enabled === "off") {
+            value = "off";
+            statusText.textContent = "Idle power-off is off.";
+            statusDetail.textContent = "The stock screensaver is restored.";
+        } else {
+            statusText.textContent = "Status needs attention.";
+            statusDetail.textContent = "The screensaver state could not be confirmed.";
+        }
+        choices.forEach(function (choice) { choice.checked = choice.value === value; });
+        return value;
+    }
+
+    function refreshStatus(failed, requested) {
+        command("status").then(function (result) {
+            var value = null;
+            if (result && result.returnValue === true) {
+                value = renderStatus(result.stdoutString);
+                if (failed || (requested !== null && value !== requested)) {
+                    statusDetail.textContent += " The requested change could not be confirmed.";
+                }
+            } else {
+                choices.forEach(function (choice) { choice.checked = false; });
+                statusText.textContent = "Status unavailable.";
+                statusDetail.textContent = "Couldn’t read the TV’s settings. Check Homebrew status and try reinstalling the app.";
+            }
+            setBusy(false);
+            var focusValue = value || requested || "off";
+            choices.forEach(function (choice) {
+                if (choice.value === focusValue) choice.focus();
+            });
+        }).catch(function () {
+            choices.forEach(function (choice) { choice.checked = false; });
+            statusText.textContent = "Status unavailable.";
+            statusDetail.textContent = "Couldn’t read the TV’s settings. Check Homebrew status and try reinstalling the app.";
+            setBusy(false);
+            choices[0].focus();
+        });
+    }
+
+    function update(value) {
+        if (value !== "off" && !/^(3|10|20|30)$/.test(value)) return;
+        setBusy(true);
+        statusText.textContent = "Updating...";
+        statusDetail.textContent = "Applying your choice to the TV.";
+        var args = value === "off" ? "revert" : "apply " + value;
+        command(args).then(function (result) {
+            refreshStatus(!result || result.returnValue !== true, value);
+        }).catch(function () {
+            refreshStatus(true, value);
+        });
+    }
+
+    setBusy(true);
+    refreshStatus(false, null);
+})();
+</script>
+</body>
+</html>
