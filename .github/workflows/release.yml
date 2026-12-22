@@ -1,0 +1,117 @@
+name: CI / Release
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Run lifecycle tests
+        run: python3 -m unittest discover -s tests -v
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate app versions and tag
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version appinfo.json)
+          screensaver=$(jq -r .version assets/screensaver/appinfo.json)
+          if [ "$version" != "$screensaver" ]; then
+            echo "appinfo.json version $version does not match screensaver version $screensaver" >&2
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match appinfo.json version $version" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Install webOS CLI
+        run: npm install -g @webos-tools/cli
+
+      - name: Install Brew toolbox
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/toolbox
+          urls=$(curl -fsSL https://api.github.com/repos/webosbrew/dev-toolbox-cli/releases/latest | jq -r '.assets[].browser_download_url')
+          for tool in gen-manifest ipk-verify fw-symbols; do
+            url=$(printf '%s\n' "$urls" | grep "webosbrew-toolbox-${tool}_" | grep 'amd64\.deb$' | head -n 1)
+            curl -fsSL "$url" -o "/tmp/toolbox/${tool}.deb"
+          done
+          sudo dpkg -i /tmp/toolbox/*.deb
+
+      - name: Build IPK
+        run: |
+          set -euo pipefail
+          mkdir -p out build/app/assets/screensaver
+          cp appinfo.json index.html build/app/
+          cp assets/apply.sh assets/init-hook.sh assets/uninstall-watcher.py \
+             assets/icon80.png assets/icon130.png assets/splash.png build/app/assets/
+          cp assets/screensaver/appinfo.json assets/screensaver/index.html build/app/assets/screensaver/
+          ares-package -o out build/app
+
+      - name: Verify IPK compatibility
+        run: |
+          set -euo pipefail
+          webosbrew-ipk-verify --format plain out/com.github.alexforster.idlescreenoff_*_all.ipk
+
+      - name: Generate release manifest
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version appinfo.json)
+          ipk="out/com.github.alexforster.idlescreenoff_${version}_all.ipk"
+          webosbrew-gen-manifest \
+            --pkgfile "$ipk" \
+            --icon https://raw.githubusercontent.com/alexforster/webos-idle-screen-off/main/assets/icon130.png \
+            --link https://github.com/alexforster/webos-idle-screen-off \
+            --root true \
+            --output out/com.github.alexforster.idlescreenoff.manifest.json
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-artifacts
+          path: |
+            out/com.github.alexforster.idlescreenoff_*_all.ipk
+            out/com.github.alexforster.idlescreenoff.manifest.json
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-artifacts
+          path: out
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            out/com.github.alexforster.idlescreenoff_*_all.ipk \
+            out/com.github.alexforster.idlescreenoff.manifest.json \
+            --title "Idle Screen Off $GITHUB_REF_NAME" \
+            --generate-notes
